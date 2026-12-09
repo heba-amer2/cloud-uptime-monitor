@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service status</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #EEF2F3; --surface: #FFFFFF; --ink: #1C2A33; --muted: #5E6E77;
+    --line: #D3DBDE; --up: #1E9E6A; --down: #D2402F; --empty: #C9D1D4;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141B20; --surface: #1B252C; --ink: #E6EDF0; --muted: #93A3AB;
+      --line: #2C3A42; --up: #3CC48C; --down: #F06A57; --empty: #33434C;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5;
+    font-family: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 56px 20px 40px; }
+  .verdict {
+    display: flex; align-items: center; gap: 16px; margin: 0 0 8px;
+    font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; font-weight: 700; letter-spacing: -0.02em;
+  }
+  .pulse {
+    flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--up);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--up) 22%, transparent);
+  }
+  .verdict.down .pulse {
+    background: var(--down);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--down) 22%, transparent);
+  }
+  .sub { color: var(--muted); margin: 0 0 40px; }
+  .site {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px 20px; margin-bottom: 14px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 12px; }
+  .host { margin-right: auto; font-weight: 600; font-size: 1.1rem; word-break: break-all; }
+  .state { font-weight: 600; }
+  .state.up { color: var(--up); }
+  .state.down { color: var(--down); }
+  .stat { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat b { color: var(--ink); font-weight: 600; }
+  .strip { display: flex; align-items: flex-end; gap: 2px; height: 44px; }
+  .strip span { flex: 1; min-width: 2px; border-radius: 1px; background: var(--up); }
+  .strip span.d { background: var(--down); }
+  .strip span.e { background: var(--empty); }
+  .axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: .8rem; }
+  footer { margin-top: 28px; color: var(--muted); font-size: .875rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="verdict" id="verdict"><span class="pulse"></span><span id="verdictText">Checking sites…</span></h1>
+  <p class="sub">Each site is checked every minute from AWS Stockholm (eu-north-1). Taller bars mean slower responses.</p>
+  <div id="sites"></div>
+  <footer id="foot"></footer>
+</main>
+<script>
+  // The public status API (Lambda function URL)
+  const API_URL = "https://msa3myewku7c3rslypkhln5tye0skiwx.lambda-url.eu-north-1.on.aws/";
+  const BARS = 60;
+
+  const host = u => u.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const time = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  function strip(history) {
+    const max = Math.max(300, ...history.map(h => h.ms));
+    const empty = Array(Math.max(0, BARS - history.length)).fill('<span class="e" style="height:15%"></span>');
+    const bars = history.map(h => {
+      const height = h.up ? Math.max(15, Math.round(100 * h.ms / max)) : 100;
+      const label = `${time(h.t)}: ${h.up ? h.ms + " ms" : "down"}`;
+      return `<span class="${h.up ? "" : "d"}" style="height:${height}%" title="${label}"></span>`;
+    });
+    return empty.join("") + bars.join("");
+  }
+
+  function render(data) {
+    const sites = data.sites;
+    const down = sites.filter(s => s.up === false);
+    document.getElementById("verdict").classList.toggle("down", down.length > 0);
+    document.getElementById("verdictText").textContent = down.length === 0
+      ? "All sites are up"
+      : `${down.length} of ${sites.length} sites ${down.length === 1 ? "is" : "are"} down`;
+
+    document.getElementById("sites").innerHTML = sites.map(s => {
+      if (s.status === "unknown") {
+        return `<section class="site"><div class="row"><span class="host">${host(s.site)}</span>
+                <span class="stat">Waiting for the first check</span></div></section>`;
+      }
+      return `<section class="site" aria-label="${host(s.site)}">
+        <div class="row">
+          <span class="host">${host(s.site)}</span>
+          <span class="state ${s.up ? "up" : "down"}">${s.up ? "Up" : "Down"}</span>
+          <span class="stat">Response <b>${s.up ? s.response_ms + " ms" : "none"}</b></span>
+          <span class="stat">Uptime 24h <b>${s.uptime_24h}%</b></span>
+        </div>
+        <div class="strip" role="img" aria-label="Last ${s.history.length} checks">${strip(s.history)}</div>
+        <div class="axis"><span>1 hour ago</span><span>Now</span></div>
+      </section>`;
+    }).join("");
+
+    document.getElementById("foot").textContent =
+      `Last updated ${time(data.generated_at)}. This page refreshes every minute.`;
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(API_URL);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      render(await r.json());
+    } catch (e) {
+      document.getElementById("verdictText").textContent = "Status unavailable";
+      document.getElementById("verdict").classList.add("down");
+      document.getElementById("foot").textContent =
+        `Couldn’t reach the status API (${e.message}). Trying again in a minute.`;
+    }
+  }
+
+  load();
+  setInterval(load, 60000);
+</script>
+</body>
+</html>

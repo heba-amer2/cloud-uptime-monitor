@@ -1,0 +1,54 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write   # lets GitHub request short-lived AWS credentials (OIDC)
+  contents: read
+
+env:
+  AWS_REGION: eu-north-1
+  BUCKET: set472-status-page-heba-2026
+  DISTRIBUTION_ID: E9GASE9VU93NC
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check Python syntax
+        run: python -m py_compile functions/checker/lambda_function.py functions/api/lambda_function.py loadtest/loadtest.py
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::147519740795:role/github-deploy-role
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy uptime-checker Lambda
+        run: |
+          (cd functions/checker && zip -r ../../checker.zip .)
+          aws lambda update-function-code --function-name uptime-checker --zip-file fileb://checker.zip
+          aws lambda wait function-updated --function-name uptime-checker
+
+      - name: Deploy status-api Lambda
+        run: |
+          (cd functions/api && zip -r ../../api.zip .)
+          aws lambda update-function-code --function-name status-api --zip-file fileb://api.zip
+          aws lambda wait function-updated --function-name status-api
+
+      - name: Upload status page to S3
+        run: aws s3 cp frontend/index.html s3://${{ env.BUCKET }}/index.html --content-type "text/html"
+
+      - name: Clear the CloudFront cache
+        run: aws cloudfront create-invalidation --distribution-id ${{ env.DISTRIBUTION_ID }} --paths "/*"
