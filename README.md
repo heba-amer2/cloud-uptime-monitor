@@ -8,21 +8,21 @@ Live status page: https://dv8vlipnwax0.cloudfront.net
 ## Architecture
 
 EventBridge (every minute) -> Lambda `uptime-checker` -> DynamoDB `monitor-checks`
-                                   |-> SNS email alerts
-                                   |-> CloudWatch custom metrics (dashboard + alarm)
+|-> SNS email alerts
+|-> CloudWatch custom metrics (dashboard + alarm)
 Browser -> CloudFront -> S3 (private, `index.html`) -> Lambda function URL `status-api` -> DynamoDB
 
 All resources live in one AWS project in `eu-north-1` (Stockholm).
 
 ## Repository layout
 
-| Path | What it is |
-|---|---|
-| `functions/checker/` | Lambda that checks the sites, writes results, sends alerts and metrics |
-| `functions/api/` | Lambda that returns the 24 hour summary as JSON |
-| `frontend/index.html` | The public status page |
-| `loadtest/loadtest.py` | Load test against the public API (Python 3 only) |
-| `.github/workflows/deploy.yml` | CI/CD pipeline |
+| Path                           | What it is                                                             |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `functions/checker/`           | Lambda that checks the sites, writes results, sends alerts and metrics |
+| `functions/api/`               | Lambda that returns the 24 hour summary as JSON                        |
+| `frontend/index.html`          | The public status page                                                 |
+| `loadtest/loadtest.py`         | Load test against the public API (Python 3 only)                       |
+| `.github/workflows/deploy.yml` | CI/CD pipeline                                                         |
 
 ## One-time setup (AWS console)
 
@@ -35,13 +35,18 @@ All resources live in one AWS project in `eu-north-1` (Stockholm).
 5. Private S3 bucket + CloudFront distribution (origin access control), default root object `index.html`.
 6. CloudWatch alarm `sites-down-alarm` (metric `UptimeMonitor/SitesDown` >= 1) that notifies the SNS topic,
    and a dashboard `uptime-monitor`.
-7. IAM role `github-deploy-role` trusted by GitHub OIDC for this repository only.
+7. IAM user `github-deploy` (no console access) with an inline policy that allows only
+   `lambda:UpdateFunctionCode`, `lambda:GetFunction` and `lambda:GetFunctionConfiguration` on the two functions,
+   `s3:PutObject` on `index.html`, and `cloudfront:CreateInvalidation` on the distribution.
+   Create an access key for it and save it as the GitHub repository secrets
+   `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (Settings > Secrets and variables > Actions).
 
 ## Deploying
 
 Push to the `main` branch. The pipeline checks the Python files, then deploys both Lambda functions,
-uploads the status page to S3 and clears the CloudFront cache. No access keys are stored anywhere:
-GitHub gets short-lived credentials through OIDC.
+uploads the status page to S3 and clears the CloudFront cache. The AWS keys are read from GitHub
+encrypted secrets at run time and are never stored in the code. (OIDC with a short-lived role is the
+recommended production option, but it needs advanced account features that are outside the free tier.)
 
 ## Load test
 
@@ -51,4 +56,5 @@ python loadtest/loadtest.py
 
 ## Secrets
 
-No passwords or access keys are stored in this repository.
+No passwords or access keys are stored in this repository. Deployment keys live only in GitHub
+encrypted secrets, and the Lambda functions use IAM roles.
